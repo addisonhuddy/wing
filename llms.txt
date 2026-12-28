@@ -7,6 +7,10 @@ with kite, a Kafka CLI, using one JSON record per line.
 
 - `wing read` resolves Confluent schema IDs, validates consumed kite JSON
   records, and emits records with schema ID headers/prefixes removed.
+- `wing read --format json|csv` selects the default JSONL output or schema
+  ordered CSV. CSV columns are top-level value-schema properties; missing and
+  `null` cells are empty, empty strings remain `""`, and nested values are
+  compact JSON text in quoted cells. CSV cannot be combined with `--check`.
 - `wing write [REF] [--fit]` validates records, applies schema-directed
   fitting when requested, and adds the selected GUID schema header.
 - Schema-header identity survives `jq` anywhere in the pipeline; this requires

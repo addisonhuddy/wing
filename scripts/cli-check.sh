@@ -35,7 +35,7 @@ run_case() {
         echo "FAIL $name: stderr is not empty"
         cat "$err"
         return 1
-    elif [ "$expected_err" != empty ] && ! grep -Fq "$expected_err" "$err"; then
+    elif [ "$expected_err" != empty ] && ! grep -Fq -- "$expected_err" "$err"; then
         echo "FAIL $name: stderr lacks '$expected_err'"
         cat "$err"
         return 1
@@ -78,7 +78,7 @@ run_read_input_case() {
         echo "FAIL $name: stderr is not empty"
         cat "$err"
         return 1
-    elif [ "$expected_err" != empty ] && ! grep -Fq "$expected_err" "$err"; then
+    elif [ "$expected_err" != empty ] && ! grep -Fq -- "$expected_err" "$err"; then
         echo "FAIL $name: stderr lacks '$expected_err'"
         cat "$err"
         return 1
@@ -336,6 +336,18 @@ EOF
 cat >"$TMP/schema-cache/55555555-5555-5555-5555-555555555555.json" <<'EOF'
 {"topic":"currency","version":1,"id":11,"guid":"55555555-5555-5555-5555-555555555555","compat":"BACKWARD","schema":"{\"type\":\"object\",\"properties\":{\"currency\":{\"type\":\"string\",\"default\":\"USD\"}},\"additionalProperties\":false}","references":null,"metadata":null,"ruleSet":null,"subject":"currency-value"}
 EOF
+cat >"$TMP/schema-cache/66666666-6666-6666-6666-666666666666.json" <<'EOF'
+{"topic":"offline","version":1,"id":13,"guid":"66666666-6666-6666-6666-666666666666","compat":"BACKWARD","schema":"{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\"},\"price\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\"},\"note\":{\"type\":[\"string\",\"null\"]}},\"additionalProperties\":false}","references":null,"metadata":null,"ruleSet":null,"subject":"offline-value"}
+EOF
+cat >"$TMP/schema-cache/77777777-7777-7777-7777-777777777777.json" <<'EOF'
+{"topic":"offline","version":2,"id":14,"guid":"77777777-7777-7777-7777-777777777777","compat":"BACKWARD","schema":"{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\"}},\"additionalProperties\":false}","references":null,"metadata":null,"ruleSet":null,"subject":"offline-value"}
+EOF
+cat >"$TMP/schema-cache/78787878-7878-7878-7878-787878787878.json" <<'EOF'
+{"topic":"offline","version":2,"id":15,"guid":"78787878-7878-7878-7878-787878787878","compat":"BACKWARD","schema":"{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\"},\"price\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\"},\"note\":{\"type\":[\"string\",\"null\"]}},\"additionalProperties\":false}","references":null,"metadata":null,"ruleSet":null,"subject":"offline-value"}
+EOF
+cat >"$TMP/schema-cache/5a5a5a5a-5a5a-5a5a-5a5a-5a5a5a5a5a5a.json" <<'EOF'
+{"topic":"offline","version":1,"id":16,"guid":"5a5a5a5a-5a5a-5a5a-5a5a-5a5a5a5a5a5a","compat":"BACKWARD","schema":"{\"type\":[\"object\",\"string\"],\"properties\":{\"id\":{\"type\":\"integer\"}},\"additionalProperties\":false}","references":null,"metadata":null,"ruleSet":null,"subject":"offline-value"}
+EOF
 cat >"$TMP/schema-cache/eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee.json" <<'EOF'
 {"topic":"offline","version":4,"id":12,"guid":"eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee","compat":"BACKWARD","schema":"{\"type\":\"object\"}","references":null,"metadata":null,"ruleSet":null,"subject":"offline-value"}
 EOF
@@ -344,6 +356,113 @@ mkdir -p "$TMP/cache-work"
 run_read_input_case read-offline-cache-guid 0 nonempty "1 read, 1 passed, 0 failed" \
     '{"topic":"offline","value":"{}","headers":[{"key":"__value_schema_id","value":"\u0001\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011"}]}' \
     --workdir "$TMP/cache-work" --schema-dir "$TMP/schema-cache" read
+csv_guid=$(printf '\001ffffffffffffffff')
+csv_changed_guid=$(printf '\001wwwwwwwwwwwwwwww')
+csv_record() {
+    jq -cn --arg value "$1" --arg schema_id "$2" \
+        '{topic:"offline",value:$value,headers:[{key:"__value_schema_id",value:$schema_id}]}'
+}
+csv_record_one=$(csv_record '{"id":1,"name":"Ada","price":1.50,"tags":["new","sale"],"note":null}' "$csv_guid")
+csv_record_two=$(csv_record '{"id":2,"name":"Grace, \"Hopper\"","price":2,"tags":["a,b"],"note":"line\nbreak"}' "$csv_guid")
+csv_record_three=$(csv_record '{"id":3,"price":3,"tags":[],"note":""}' "$csv_guid")
+printf '%s\n%s\n%s\n' "$csv_record_one" "$csv_record_two" "$csv_record_three" |
+    (cd "$TMP/cache-work" && env -u WING_CONFIG -u WING_TARGET \
+        -u SCHEMA_REGISTRY_BASIC_AUTH_USER_INFO -u SCHEMA_REGISTRY_BEARER_AUTH_TOKEN \
+        HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg" SCHEMA_REGISTRY_URL=http://127.0.0.1:9 \
+        "$BIN" --schema-dir "$TMP/schema-cache" read --format=csv \
+        >"$TMP/read-csv.out" 2>"$TMP/read-csv.err")
+cat >"$TMP/read-csv.expected" <<'EOF'
+id,name,price,tags,note
+1,Ada,1.50,"[""new"",""sale""]",
+2,"Grace, ""Hopper""",2,"[""a,b""]","line
+break"
+3,,3,"[]",""
+EOF
+cmp -s "$TMP/read-csv.expected" "$TMP/read-csv.out" || {
+    echo "FAIL read-csv: output did not match schema-order/null/quoting expectations"
+    diff -u "$TMP/read-csv.expected" "$TMP/read-csv.out" || true
+    cat "$TMP/read-csv.err"
+    exit 1
+}
+grep -Fq "3 read, 3 passed, 0 failed" "$TMP/read-csv.err" || {
+    echo "FAIL read-csv: summary was missing"
+    cat "$TMP/read-csv.err"
+    exit 1
+}
+echo "PASS read-csv"
+
+csv_same_guid=$(printf '\001xxxxxxxxxxxxxxxx')
+csv_record_same_columns=$(csv_record '{"id":4,"name":"same","price":4,"tags":[],"note":null}' "$csv_same_guid")
+printf '%s\n%s\n' "$csv_record_one" "$csv_record_same_columns" |
+    (cd "$TMP/cache-work" && env -u WING_CONFIG -u WING_TARGET \
+        -u SCHEMA_REGISTRY_BASIC_AUTH_USER_INFO -u SCHEMA_REGISTRY_BEARER_AUTH_TOKEN \
+        HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg" SCHEMA_REGISTRY_URL=http://127.0.0.1:9 \
+        "$BIN" --schema-dir "$TMP/schema-cache" read --format csv \
+        >"$TMP/read-csv-same-columns.out" 2>"$TMP/read-csv-same-columns.err")
+[ "$(wc -l <"$TMP/read-csv-same-columns.out")" -eq 3 ] &&
+    grep -Fq "2 read, 2 passed, 0 failed" "$TMP/read-csv-same-columns.err" || {
+    echo "FAIL read-csv-same-columns: different schema identity with matching columns was rejected"
+    cat "$TMP/read-csv-same-columns.out" "$TMP/read-csv-same-columns.err"
+    exit 1
+}
+echo "PASS read-csv-same-columns"
+
+csv_record_changed=$(csv_record '{"id":4,"name":"four"}' "$csv_changed_guid")
+set +e
+printf '%s\n%s\n' "$csv_record_one" "$csv_record_changed" |
+    (cd "$TMP/cache-work" && env -u WING_CONFIG -u WING_TARGET \
+        -u SCHEMA_REGISTRY_BASIC_AUTH_USER_INFO -u SCHEMA_REGISTRY_BEARER_AUTH_TOKEN \
+        HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg" SCHEMA_REGISTRY_URL=http://127.0.0.1:9 \
+        "$BIN" --schema-dir "$TMP/schema-cache" read --format csv \
+        >"$TMP/read-csv-schema-change.out" 2>"$TMP/read-csv-schema-change.err")
+status=$?
+set -e
+[ "$status" -eq 2 ] && [ "$(wc -l <"$TMP/read-csv-schema-change.out")" -eq 2 ] &&
+    grep -Fq "wing read: line 2: schema changed (columns differ from the first record's); CSV columns are fixed by the first schema" "$TMP/read-csv-schema-change.err" || {
+    echo "FAIL read-csv-schema-change: expected early stop, exact message, and exit 2"
+    cat "$TMP/read-csv-schema-change.out" "$TMP/read-csv-schema-change.err"
+    exit 1
+}
+echo "PASS read-csv-schema-change"
+
+run_case read-csv-check 1 empty "--format csv cannot be used with --check" read --format csv --check
+run_case read-csv-unknown-format 1 empty "unknown --format 'xml' (want json or csv)" read --format xml
+run_read_input_case read-csv-no-properties 1 empty "needs a value schema with top-level properties" \
+    '{"topic":"offline","value":"{}","headers":[{"key":"__value_schema_id","value":"\u0001\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011"}]}' \
+    --workdir "$TMP/cache-work" --schema-dir "$TMP/schema-cache" read --format csv
+run_read_input_case read-csv-empty 0 empty "0 read, 0 passed, 0 failed" \
+    '' --workdir "$TMP/cache-work" --schema-dir "$TMP/schema-cache" read --format csv
+run_read_input_case read-csv-nonobject 2 nonempty "--format csv needs a JSON object value" \
+    '{"topic":"offline","value":"\"not an object\"","headers":[{"key":"__value_schema_id","value":"\u0001ZZZZZZZZZZZZZZZZ"}]}' \
+    --workdir "$TMP/cache-work" --schema-dir "$TMP/schema-cache" read --format csv
+printf 'id\n' >"$TMP/read-csv-nonobject.expected"
+cmp -s "$TMP/read-csv-nonobject.expected" "$TMP/read-csv-nonobject.out" || {
+    echo "FAIL read-csv-nonobject: expected only the resolved schema header"
+    cat "$TMP/read-csv-nonobject.out"
+    exit 1
+}
+set +e
+csv_record_invalid=$(csv_record '{"id":"bad","name":"skip","price":1,"tags":[],"note":null}' "$csv_guid")
+printf '%s\n%s\n' "$csv_record_one" "$csv_record_invalid" |
+    (cd "$TMP/cache-work" && env -u WING_CONFIG -u WING_TARGET \
+        -u SCHEMA_REGISTRY_BASIC_AUTH_USER_INFO -u SCHEMA_REGISTRY_BEARER_AUTH_TOKEN \
+        HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg" SCHEMA_REGISTRY_URL=http://127.0.0.1:9 \
+        "$BIN" --schema-dir "$TMP/schema-cache" read --format csv \
+        >"$TMP/read-csv-invalid.out" 2>"$TMP/read-csv-invalid.err")
+status=$?
+set -e
+[ "$status" -eq 2 ] && {
+    printf '%s\n' 'id,name,price,tags,note' '1,Ada,1.50,"[""new"",""sale""]",' >"$TMP/read-csv-first.expected"
+    cmp -s "$TMP/read-csv-first.expected" "$TMP/read-csv-invalid.out"
+} &&
+    [ "$(wc -l <"$TMP/read-csv-invalid.out")" -eq 2 ] &&
+    grep -Fq "expected integer, got string" "$TMP/read-csv-invalid.err" &&
+    grep -Fq "2 read, 1 passed, 1 failed" "$TMP/read-csv-invalid.err" || {
+    echo "FAIL read-csv-invalid: failed value was not skipped while valid CSV remained"
+    cat "$TMP/read-csv-invalid.out" "$TMP/read-csv-invalid.err"
+    exit 1
+}
+echo "PASS read-csv-invalid"
 run_read_input_case read-offline-cache-guid-base64 0 nonempty "1 read, 1 passed, 0 failed" \
     '{"topic":"offline","value_b64":"e30=","headers":[{"key":"__value_schema_id","value_b64":"ARERERERERERERERERERERE="}]}' \
     --workdir "$TMP/cache-work" --schema-dir "$TMP/schema-cache" read

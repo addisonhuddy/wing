@@ -17,6 +17,8 @@ pub var active_stdout: ?*std.Io.File.Writer = null;
 
 pub const SchemaInfo = struct {
     schema_value: std.json.Value,
+    schema_document: jv.Document,
+    csv_columns: ?[][]const u8 = null,
     guid: ?[]const u8,
     subject: ?[]const u8,
     topic: ?[]const u8,
@@ -162,6 +164,7 @@ pub const Resolver = struct {
         const info = try self.alloc.create(SchemaInfo);
         info.* = .{
             .schema_value = schema_value,
+            .schema_document = document,
             .guid = guid,
             .subject = subject,
             .topic = topicForSubject(subject),

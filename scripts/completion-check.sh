@@ -75,6 +75,8 @@ if command -v bash >/dev/null; then
         case_at root-prefix wing w
         case_at root-flags wing --
         case_at read-flags wing read --c
+        case_at read-format-option wing read --f
+        case_at read-format wing read --format ""
         case_at write-flags wing write --f
         case_at ls-flags wing ls --k
         case_at get-flags wing get --m
@@ -99,6 +101,8 @@ if command -v bash >/dev/null; then
     expect_exact "bash root command prefix" "$(case_output root-prefix)" write
     expect_absent "bash root non-dash" "$(case_output root-empty)" --registry --config --help
     expect "bash root dash options" "$(case_output root-flags)" --registry --config --version
+    expect "bash read format option" "$(case_output read-format-option)" --format
+    expect "bash read format values" "$(case_output read-format)" json csv
     expect_absent "bash positional argument" "$(case_output push-argument)" --fit --check --registry
     expect_exact "bash colon argument" "$(case_output colon-word)" ""
     expect_exact "bash colon completion trimming" "$(case_output colon-trim)" $'3\n4'
@@ -167,14 +171,14 @@ EOF
     expect zsh-position "$out_pos" get ls push read registry rm update write list set init prod @local-a
     expect_absent zsh-position "$out_pos" --registry --config --check --fit --json
     raw=$(HOME="$H" TERM=dumb timeout 60s zsh -f "$TMP/zsh-driver.zsh" \
-        'wing --' 'wing push --' 'wing read --c' 2>"$TMP/zsh-transcript") || {
+        'wing --' 'wing push --' 'wing read --c' 'wing read --f' 'wing read --format ' 2>"$TMP/zsh-transcript") || {
         echo "--- zsh transcript:" >&2
         cat -v "$TMP/zsh-transcript" >&2
         fail "zsh: option completion did not load"
         raw=""
     }
     out=$(tr -d '\r' <<<"$raw" | sed -n '/<</,/>>/p' | sed 's/.*<<//; s/>>.*//' | tr -d ' ' | grep -v '^$') || true
-    expect zsh-options "$out" --check --compat --registry --version
+    expect zsh-options "$out" --check --compat --registry --version --format json csv
 else
     echo "SKIP zsh"
 fi
@@ -187,11 +191,13 @@ if command -v fish >/dev/null; then
     '
     out=$(HOME="$H" XDG_CONFIG_HOME="$H/.config" fish -c '
         complete -C "wing read --c"
+        complete -C "wing read --f"
+        complete -C "wing read --format "
         complete -C "wing push --compat "
         complete -C "wing registry set pr"
         complete -C "wing @local"
     ' | cut -f1)
-    expect fish "$out" --check BACKWARD prod @local-a
+    expect fish "$out" --check --format BACKWARD prod @local-a json csv
     fish_root=$(HOME="$H" XDG_CONFIG_HOME="$H/.config" fish -c 'complete -C "wing "' | cut -f1)
     fish_root_prefix=$(HOME="$H" XDG_CONFIG_HOME="$H/.config" fish -c 'complete -C "wing w"' | cut -f1)
     fish_root_flags=$(HOME="$H" XDG_CONFIG_HOME="$H/.config" fish -c 'complete -C "wing --"' | cut -f1)

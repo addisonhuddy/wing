@@ -11,6 +11,7 @@ const schema_cache = @import("schema_cache.zig");
 const record = @import("record.zig");
 const record_io = @import("record_io.zig");
 const term = @import("term.zig");
+const csv = @import("csv.zig");
 
 const read_resolver = @import("read_resolver.zig");
 const SchemaInfo = read_resolver.SchemaInfo;
@@ -21,6 +22,7 @@ const jsonUnsigned = read_resolver.jsonUnsigned;
 const topicForSubject = read_resolver.topicForSubject;
 
 var interrupted = std.atomic.Value(bool).init(false);
+const ReadFormat = enum { json, csv };
 
 const PartResult = struct {
     node: ?*const jv.Node,
@@ -28,6 +30,7 @@ const PartResult = struct {
     prefix: ?header.Prefix = null,
     info: ?*SchemaInfo = null,
     errors: []const schema_validate.Failure = &.{},
+    instance: ?jv.Document = null,
     inline_value: bool = false,
     stripped_prefix: bool = false,
     source_was_string: bool = false,
@@ -36,11 +39,30 @@ const PartResult = struct {
 };
 
 pub fn run(init: std.process.Init, global: cli.Global, args: []const []const u8) !void {
-    for (args) |arg| {
-        if (std.mem.eql(u8, arg, "--check")) continue;
-        app.fatal(app.optionError(arg, &.{"--check"}) orelse "unexpected argument", global.errors_json, "read");
+    var format: ReadFormat = .json;
+    var check = false;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (std.mem.eql(u8, arg, "--check")) {
+            check = true;
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--format")) {
+            i += 1;
+            if (i >= args.len or std.mem.startsWith(u8, args[i], "--"))
+                app.fatal("missing value for --format (want json or csv)", global.errors_json, "read");
+            format = parseFormat(args[i], global.errors_json);
+            continue;
+        }
+        if (std.mem.startsWith(u8, arg, "--format=")) {
+            format = parseFormat(arg["--format=".len..], global.errors_json);
+            continue;
+        }
+        app.fatal(app.optionError(arg, &.{ "--check", "--format" }) orelse "unexpected argument", global.errors_json, "read");
     }
-    const check = app.has(args, "--check");
+    if (check and format == .csv)
+        app.fatal("--format csv cannot be used with --check", global.errors_json, "read");
     const alloc = init.arena.allocator();
     const settings = app.settingsForCache(init, global, "read");
     var resolver: Resolver = .{
@@ -70,6 +92,8 @@ pub fn run(init: std.process.Init, global: cli.Global, args: []const []const u8)
     var passed: usize = 0;
     var failed: usize = 0;
     var empty: usize = 0;
+    var csv_columns: ?[][]const u8 = null;
+    var schema_changed = false;
 
     while (true) {
         if (interrupted.load(.acquire)) break;
@@ -87,7 +111,7 @@ pub fn run(init: std.process.Init, global: cli.Global, args: []const []const u8)
         read_count += 1;
 
         const value_bytes = try input_record.payloadBytes(record_alloc, input_record.value);
-        const value_result = if (value_bytes.len == 0)
+        var value_result = if (value_bytes.len == 0)
             PartResult{ .node = input_record.value, .payload = value_bytes, .source_was_string = input_record.value.value == .string and input_record.value_b64_bytes == null, .empty = true }
         else
             try processPart(&resolver, record_alloc, input_record, input_record.value, "__value_schema_id", false, line_number);
@@ -108,6 +132,12 @@ pub fn run(init: std.process.Init, global: cli.Global, args: []const []const u8)
             }
         }
         if (value_result.empty) empty += 1;
+        if (format == .csv and !value_result.empty and value_result.errors.len == 0) {
+            if (value_result.instance) |instance| {
+                if (instance.root.value != .object)
+                    value_result.errors = try singleFailure(record_alloc, "--format csv needs a JSON object value");
+            }
+        }
         const value_failed = value_result.errors.len > 0;
         const key_failed = if (key_result) |part| part.errors.len > 0 else false;
         const record_failed = value_failed or key_failed;
@@ -118,20 +148,42 @@ pub fn run(init: std.process.Init, global: cli.Global, args: []const []const u8)
             } else {
                 printTextErrors(record_alloc, line_number, input_record, value_result.errors, key_result);
             }
-        } else if (!value_result.empty) {
+        } else if (!value_result.empty and format != .csv) {
             passed += 1;
+        }
+        if (format == .csv and !value_result.empty) {
+            if (value_result.info) |info| {
+                const columns = try csvColumns(alloc, info, global.errors_json);
+                if (csv_columns) |first_columns| {
+                    if (!sameColumns(first_columns, columns)) {
+                        std.debug.print("wing read: line {d}: schema changed (columns differ from the first record's); CSV columns are fixed by the first schema\n", .{line_number});
+                        if (!record_failed) failed += 1;
+                        schema_changed = true;
+                    }
+                } else {
+                    csv_columns = columns;
+                    try writeCsvHeader(&output, alloc, columns);
+                }
+                if (!record_failed and !schema_changed) {
+                    try writeCsvRecord(&output, record_alloc, value_result.instance.?, columns);
+                    passed += 1;
+                }
+            }
         }
         if (value_result.info) |info| try resolver.warnRuleSet(info);
         if (key_result) |part| if (part.info) |info| try resolver.warnRuleSet(info);
 
-        if (check) {
-            if (record_failed) try writeOutputLine(&output, record_alloc, line, false);
-        } else if (value_result.empty and key_result == null and
-            input_record.value_b64_bytes == null and input_record.key_b64_bytes == null)
-        {
-            try writeOutputLine(&output, record_alloc, line, color);
-        } else {
-            try writeOutputLine(&output, record_alloc, try renderRecord(record_alloc, input_record, value_result, key_result), color);
+        if (schema_changed) break;
+        if (format != .csv) {
+            if (check) {
+                if (record_failed) try writeOutputLine(&output, record_alloc, line, false);
+            } else if (value_result.empty and key_result == null and
+                input_record.value_b64_bytes == null and input_record.key_b64_bytes == null)
+            {
+                try writeOutputLine(&output, record_alloc, line, color);
+            } else {
+                try writeOutputLine(&output, record_alloc, try renderRecord(record_alloc, input_record, value_result, key_result), color);
+            }
         }
         if (!lines.hasCompleteLineBuffered())
             output.interface.flush() catch |err| outputFailure(err, global.errors_json);
@@ -158,7 +210,65 @@ pub fn run(init: std.process.Init, global: cli.Global, args: []const []const u8)
             });
         }
     }
-    std.process.exit(if (stopped_by_signal) 130 else if (failed > 0) 2 else 0);
+    std.process.exit(if (stopped_by_signal) 130 else if (failed > 0 or schema_changed) 2 else 0);
+}
+
+fn parseFormat(value: []const u8, errors_json: bool) ReadFormat {
+    if (std.mem.eql(u8, value, "json")) return .json;
+    if (std.mem.eql(u8, value, "csv")) return .csv;
+    app.fatal(std.fmt.allocPrint(std.heap.page_allocator, "unknown --format '{s}' (want json or csv)", .{value}) catch "invalid --format", errors_json, "read");
+}
+
+fn csvColumns(alloc: std.mem.Allocator, info: *SchemaInfo, errors_json: bool) ![][]const u8 {
+    if (info.csv_columns) |columns| return columns;
+    const properties = record.field(info.schema_document.root, "properties") orelse
+        csvSchemaFatal(alloc, info.subject, errors_json);
+    if (properties.value != .object)
+        csvSchemaFatal(alloc, info.subject, errors_json);
+    const members = properties.value.object;
+    const columns = try alloc.alloc([]const u8, members.len);
+    for (members, 0..) |member, index| columns[index] = member.key;
+    info.csv_columns = columns;
+    return columns;
+}
+
+fn csvSchemaFatal(alloc: std.mem.Allocator, subject: ?[]const u8, errors_json: bool) noreturn {
+    if (read_resolver.active_stdout) |output| output.interface.flush() catch {};
+    const message = std.fmt.allocPrint(alloc, "wing read: --format csv needs a value schema with top-level properties (subject {s})", .{subject orelse "unknown"}) catch "wing read: --format csv needs a value schema with top-level properties";
+    if (errors_json) app.fatal(message, true, "read");
+    std.debug.print("{s}\n", .{message});
+    std.process.exit(1);
+}
+
+fn sameColumns(left: []const []const u8, right: []const []const u8) bool {
+    if (left.len != right.len) return false;
+    for (left, right) |left_name, right_name| {
+        if (!std.mem.eql(u8, left_name, right_name)) return false;
+    }
+    return true;
+}
+
+fn writeCsvHeader(output: *std.Io.File.Writer, alloc: std.mem.Allocator, columns: []const []const u8) !void {
+    var row = std.Io.Writer.Allocating.init(alloc);
+    for (columns, 0..) |column, index| {
+        if (index > 0) try row.writer.writeByte(',');
+        try csv.writeCell(&row.writer, column);
+    }
+    try writeOutputLine(output, alloc, row.written(), false);
+}
+
+fn writeCsvRecord(
+    output: *std.Io.File.Writer,
+    alloc: std.mem.Allocator,
+    instance: jv.Document,
+    columns: []const []const u8,
+) !void {
+    var row = std.Io.Writer.Allocating.init(alloc);
+    for (columns, 0..) |column, index| {
+        if (index > 0) try row.writer.writeByte(',');
+        try csv.writeValue(&row.writer, alloc, instance, record.field(instance.root, column));
+    }
+    try writeOutputLine(output, alloc, row.written(), false);
 }
 
 fn processPart(
@@ -222,6 +332,7 @@ fn processPart(
         return result;
     };
     result.errors = try schema_validate.validate(alloc, result.info.?.plan, instance.root, .{ .verbose = resolver.global.verbose });
+    result.instance = instance;
     result.inline_value = !key and inlineCandidate(alloc, result.payload);
     return result;
 }
