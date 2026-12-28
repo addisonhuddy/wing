@@ -153,10 +153,11 @@ pub fn run(init: std.process.Init, global: cli.Global, args: []const []const u8)
         }
         if (format == .csv and !value_result.empty) {
             if (value_result.info) |info| {
-                const columns = try csvColumns(alloc, info, global.errors_json);
+                const columns = try csvColumns(alloc, info, global);
                 if (csv_columns) |first_columns| {
                     if (!sameColumns(first_columns, columns)) {
-                        std.debug.print("wing read: line {d}: schema changed (columns differ from the first record's); CSV columns are fixed by the first schema\n", .{line_number});
+                        const message = try std.fmt.allocPrint(record_alloc, "wing read: line {d}: schema changed (columns differ from the first record's); CSV columns are fixed by the first schema", .{line_number});
+                        csvDiagnostic(global, message);
                         if (!record_failed) failed += 1;
                         schema_changed = true;
                     }
@@ -219,12 +220,12 @@ fn parseFormat(value: []const u8, errors_json: bool) ReadFormat {
     app.fatal(std.fmt.allocPrint(std.heap.page_allocator, "unknown --format '{s}' (want json or csv)", .{value}) catch "invalid --format", errors_json, "read");
 }
 
-fn csvColumns(alloc: std.mem.Allocator, info: *SchemaInfo, errors_json: bool) ![][]const u8 {
+fn csvColumns(alloc: std.mem.Allocator, info: *SchemaInfo, global: cli.Global) ![][]const u8 {
     if (info.csv_columns) |columns| return columns;
     const properties = record.field(info.schema_document.root, "properties") orelse
-        csvSchemaFatal(alloc, info.subject, errors_json);
+        csvSchemaFatal(alloc, info.subject, global);
     if (properties.value != .object)
-        csvSchemaFatal(alloc, info.subject, errors_json);
+        csvSchemaFatal(alloc, info.subject, global);
     const members = properties.value.object;
     const columns = try alloc.alloc([]const u8, members.len);
     for (members, 0..) |member, index| columns[index] = member.key;
@@ -232,12 +233,20 @@ fn csvColumns(alloc: std.mem.Allocator, info: *SchemaInfo, errors_json: bool) ![
     return columns;
 }
 
-fn csvSchemaFatal(alloc: std.mem.Allocator, subject: ?[]const u8, errors_json: bool) noreturn {
+fn csvSchemaFatal(alloc: std.mem.Allocator, subject: ?[]const u8, global: cli.Global) noreturn {
     if (read_resolver.active_stdout) |output| output.interface.flush() catch {};
     const message = std.fmt.allocPrint(alloc, "wing read: --format csv needs a value schema with top-level properties (subject {s})", .{subject orelse "unknown"}) catch "wing read: --format csv needs a value schema with top-level properties";
-    if (errors_json) app.fatal(message, true, "read");
-    std.debug.print("{s}\n", .{message});
+    csvDiagnostic(global, message);
     std.process.exit(1);
+}
+
+fn csvDiagnostic(global: cli.Global, message: []const u8) void {
+    const diagnostics = app.Diagnostics.init("read", global);
+    if (global.errors_json) {
+        diagnostics.value(.{ .kind = "error", .command = "read", .message = message });
+    } else {
+        diagnostics.print("{s}", .{message});
+    }
 }
 
 fn sameColumns(left: []const []const u8, right: []const []const u8) bool {

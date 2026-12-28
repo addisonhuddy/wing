@@ -408,6 +408,7 @@ printf '%s\n%s\n' "$csv_record_one" "$csv_record_same_columns" |
 echo "PASS read-csv-same-columns"
 
 csv_record_changed=$(csv_record '{"id":4,"name":"four"}' "$csv_changed_guid")
+csv_schema_change_message="wing read: line 2: schema changed (columns differ from the first record's); CSV columns are fixed by the first schema"
 set +e
 printf '%s\n%s\n' "$csv_record_one" "$csv_record_changed" |
     (cd "$TMP/cache-work" && env -u WING_CONFIG -u WING_TARGET \
@@ -417,19 +418,67 @@ printf '%s\n%s\n' "$csv_record_one" "$csv_record_changed" |
         >"$TMP/read-csv-schema-change.out" 2>"$TMP/read-csv-schema-change.err")
 status=$?
 set -e
-[ "$status" -eq 2 ] && [ "$(wc -l <"$TMP/read-csv-schema-change.out")" -eq 2 ] &&
-    grep -Fq "wing read: line 2: schema changed (columns differ from the first record's); CSV columns are fixed by the first schema" "$TMP/read-csv-schema-change.err" || {
+[ "$status" -eq 2 ] && [ "$(wc -l <"$TMP/read-csv-schema-change.out")" -eq 2 ] || {
     echo "FAIL read-csv-schema-change: expected early stop, exact message, and exit 2"
     cat "$TMP/read-csv-schema-change.out" "$TMP/read-csv-schema-change.err"
     exit 1
 }
+printf '%s\n%s\n' "$csv_schema_change_message" "wing read: 2 read, 1 passed, 1 failed" >"$TMP/read-csv-schema-change.expected.err"
+cmp -s "$TMP/read-csv-schema-change.expected.err" "$TMP/read-csv-schema-change.err" || {
+    echo "FAIL read-csv-schema-change: text diagnostics changed"
+    diff -u "$TMP/read-csv-schema-change.expected.err" "$TMP/read-csv-schema-change.err" || true
+    exit 1
+}
 echo "PASS read-csv-schema-change"
+
+set +e
+printf '%s\n%s\n' "$csv_record_one" "$csv_record_changed" |
+    (cd "$TMP/cache-work" && env -u WING_CONFIG -u WING_TARGET \
+        -u SCHEMA_REGISTRY_BASIC_AUTH_USER_INFO -u SCHEMA_REGISTRY_BEARER_AUTH_TOKEN \
+        HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg" SCHEMA_REGISTRY_URL=http://127.0.0.1:9 \
+        "$BIN" --errors=json --schema-dir "$TMP/schema-cache" read --format csv \
+        >"$TMP/read-csv-schema-change-json.out" 2>"$TMP/read-csv-schema-change-json.err")
+status=$?
+set -e
+[ "$status" -eq 2 ] && [ "$(wc -l <"$TMP/read-csv-schema-change-json.out")" -eq 2 ] || {
+    echo "FAIL read-csv-schema-change-json: expected early stop and exit 2"
+    cat "$TMP/read-csv-schema-change-json.out" "$TMP/read-csv-schema-change-json.err"
+    exit 1
+}
+jq -s -e --arg message "$csv_schema_change_message" '
+    length == 2 and all(.[]; type == "object") and
+    any(.[]; .command == "read" and .kind == "error" and .message == $message) and
+    any(.[]; .command == "read" and .kind == "summary" and .read == 2 and .passed == 1 and .failed == 1)
+' "$TMP/read-csv-schema-change-json.err" >/dev/null || {
+    echo "FAIL read-csv-schema-change-json: expected parseable error and summary objects"
+    cat "$TMP/read-csv-schema-change-json.err"
+    exit 1
+}
+echo "PASS read-csv-schema-change-json"
 
 run_case read-csv-check 1 empty "--format csv cannot be used with --check" read --format csv --check
 run_case read-csv-unknown-format 1 empty "unknown --format 'xml' (want json or csv)" read --format xml
+csv_record_no_properties='{"topic":"offline","value":"{}","headers":[{"key":"__value_schema_id","value":"\u0001\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011"}]}'
 run_read_input_case read-csv-no-properties 1 empty "needs a value schema with top-level properties" \
-    '{"topic":"offline","value":"{}","headers":[{"key":"__value_schema_id","value":"\u0001\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011"}]}' \
+    "$csv_record_no_properties" \
     --workdir "$TMP/cache-work" --schema-dir "$TMP/schema-cache" read --format csv
+set +e
+printf '%s\n' "$csv_record_no_properties" |
+    (cd "$TMP/cache-work" && env -u WING_CONFIG -u WING_TARGET \
+        -u SCHEMA_REGISTRY_BASIC_AUTH_USER_INFO -u SCHEMA_REGISTRY_BEARER_AUTH_TOKEN \
+        HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg" \
+        "$BIN" --errors=json --schema-dir "$TMP/schema-cache" read --format csv \
+        >"$TMP/read-csv-no-properties-json.out" 2>"$TMP/read-csv-no-properties-json.err")
+status=$?
+set -e
+[ "$status" -eq 1 ] && [ ! -s "$TMP/read-csv-no-properties-json.out" ] &&
+    jq -e 'type == "object" and .command == "read" and .kind == "error" and (.message | contains("needs a value schema with top-level properties"))' \
+        "$TMP/read-csv-no-properties-json.err" >/dev/null || {
+    echo "FAIL read-csv-no-properties-json: expected structured fatal diagnostic and exit 1"
+    cat "$TMP/read-csv-no-properties-json.out" "$TMP/read-csv-no-properties-json.err"
+    exit 1
+}
+echo "PASS read-csv-no-properties-json"
 run_read_input_case read-csv-empty 0 empty "0 read, 0 passed, 0 failed" \
     '' --workdir "$TMP/cache-work" --schema-dir "$TMP/schema-cache" read --format csv
 run_read_input_case read-csv-nonobject 2 nonempty "--format csv needs a JSON object value" \

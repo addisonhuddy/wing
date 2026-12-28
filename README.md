@@ -22,7 +22,7 @@
 
 <p>
   <strong>wing is a tiny Confluent Schema Registry CLI for JSON Schema, built to fly with kite.</strong><br>
-  One Zig binary, no JVM. JSONL in, JSONL out, schema-ordered CSV export.
+  One Zig binary, no JVM. JSONL in, JSONL or CSV out. Exit 2 when data fails.
 </p>
 </div>
 
