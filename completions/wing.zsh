@@ -29,6 +29,10 @@ _wing() {
             compadd json
             return
             ;;
+        --format)
+            compadd json csv
+            return
+            ;;
         --compat)
             compadd BACKWARD BACKWARD_TRANSITIVE FORWARD FORWARD_TRANSITIVE FULL FULL_TRANSITIVE NONE
             return
@@ -77,7 +81,7 @@ _wing() {
 
     case "$words[2]" in
         read)
-            _arguments -s $global '--check[validate without changing records]' '*:registry target:_wing_at_targets'
+            _arguments -s $global '--check[validate without changing records]' '--format[output format]:format:(json csv)' '*:registry target:_wing_at_targets'
             ;;
         write)
             _arguments -s $global '--fit[fit records to the selected schema]' '--check[validate without writing]' \

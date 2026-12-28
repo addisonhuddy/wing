@@ -22,7 +22,7 @@
 
 <p>
   <strong>wing is a tiny Confluent Schema Registry CLI for JSON Schema, built to fly with kite.</strong><br>
-  One Zig binary, no JVM. JSONL in, JSONL out. Exit 2 when data fails.
+  One Zig binary, no JVM. JSONL in, JSONL or CSV out. Exit 2 when data fails.
 </p>
 </div>
 
@@ -222,6 +222,24 @@ kite consume --from-beginning --max 2 --idle 3s --json orders |
   wing read |
   jq -c .value
 ```
+
+### Export records to CSV for zpq/DuckDB
+
+Kite replays records as JSON; wing validates each value and emits columns in
+the resolved schema's property order; `zpq` can then filter the export or
+convert it to Parquet for DuckDB and other analytics tools.
+
+```sh
+kite replay --format json orders |
+  wing read --format csv > /tmp/orders.csv
+zpq query /tmp/orders.csv -o orders.parquet
+```
+
+CSV columns are the value schema's top-level properties. Missing and `null`
+cells are blank, while an empty string is `""`; strings are quoted when CSV
+requires it. Nested objects and arrays are compact JSON text in quoted cells.
+[`examples/orders-export.csv`](examples/orders-export.csv) shows the expected
+schema-ordered output shape for `examples/orders.schema.json`.
 
 ### Filter saved records with jq, decode later
 
@@ -435,8 +453,9 @@ Protect credential files (mode `0600`) and do not commit secrets.
 
 ## Output streams and exit codes
 
-- **stdout:** schemas/metadata requested from `get`, JSONL records from `read`
-  and `write`, and the new GUID from `push`.
+- **stdout:** schemas/metadata requested from `get`, JSONL records from
+  `read`/`write` (or schema-ordered CSV from `read --format csv`), and the new
+  GUID from `push`.
 - **stderr:** diagnostics, warnings, fit explanations, summaries, and progress.
 - **Exit `0`:** success; **`1`:** usage, configuration, Registry, or tool
   failure; **`2`:** invalid record/schema, failed check, or compatibility

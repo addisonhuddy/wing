@@ -33,6 +33,7 @@ pub const ParseResult = union(enum) { help, version, ok: Invocation, err: []cons
 const options = [_][]const u8{
     "--registry", "--config", "--schema-dir", "--errors", "--quiet",     "--verbose",  "--help",   "--version",
     "--key",      "--json",   "--meta",       "--yes",    "--permanent", "--fixtures", "--compat", "--check",
+    "--format",
 };
 
 fn suggestion(name: []const u8) ?[]const u8 {
@@ -248,11 +249,14 @@ pub fn help(command: []const u8) []const u8 {
         \\Read kite --json records, validate them, and add schema metadata.
         \\
         \\Options:
+        \\  --format json|csv     Output JSONL (default) or schema-column CSV.
         \\  --check               Output only records that fail validation (for a
         \\                        dead-letter topic); exit 2 if any fail.
         \\
         \\Examples:
         \\  kite consume --json orders | wing read | jq .
+        \\  kite replay --format json orders |
+        \\    wing read --format csv > /tmp/orders.csv
         \\  kite consume --json orders | wing read --check | kite produce --json dlq
         \\
     ;

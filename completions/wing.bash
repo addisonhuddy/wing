@@ -46,6 +46,11 @@ _wing() {
             _wing_ltrim_colon_completions "$cur"
             return
             ;;
+        --format)
+            COMPREPLY=($(compgen -W "json csv" -- "$cur"))
+            _wing_ltrim_colon_completions "$cur"
+            return
+            ;;
         --compat)
             COMPREPLY=($(compgen -W "BACKWARD BACKWARD_TRANSITIVE FORWARD FORWARD_TRANSITIVE FULL FULL_TRANSITIVE NONE" -- "$cur"))
             _wing_ltrim_colon_completions "$cur"
@@ -79,7 +84,7 @@ _wing() {
 
     case "$cmd" in
         "") opts="-V --version -h --help" ;;
-        read) opts="--check" ;;
+        read) opts="--check --format" ;;
         write) opts="--fit --check" ;;
         ls) opts="--key --json" ;;
         get) opts="--meta --key" ;;

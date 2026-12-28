@@ -13,6 +13,8 @@ complete -c wing -n '__wing_current_is_option' -l config -d 'Read this configura
 complete -c wing -n '__wing_current_is_option' -l schema-dir -d 'Offline schema cache directory' -r
 complete -c wing -n '__wing_current_is_option' -l errors -d 'Diagnostic format' -x
 complete -c wing -n '__fish_seen_argument -l errors' -f -a 'json'
+complete -c wing -n '__wing_current_is_option; and __fish_seen_subcommand_from read' -l format -d 'Output format' -x
+complete -c wing -n '__fish_seen_argument -l format' -f -a 'json csv'
 complete -c wing -n '__wing_current_is_option' -s q -l quiet -d 'Suppress summaries'
 complete -c wing -n '__wing_current_is_option' -s v -l verbose -d 'Verbose diagnostics'
 complete -c wing -n '__wing_current_is_option' -s h -l help -d 'Show help'
