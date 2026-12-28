@@ -348,6 +348,9 @@ EOF
 cat >"$TMP/schema-cache/5a5a5a5a-5a5a-5a5a-5a5a-5a5a5a5a5a5a.json" <<'EOF'
 {"topic":"offline","version":1,"id":16,"guid":"5a5a5a5a-5a5a-5a5a-5a5a-5a5a5a5a5a5a","compat":"BACKWARD","schema":"{\"type\":[\"object\",\"string\"],\"properties\":{\"id\":{\"type\":\"integer\"}},\"additionalProperties\":false}","references":null,"metadata":null,"ruleSet":null,"subject":"offline-value"}
 EOF
+cat >"$TMP/schema-cache/48484848-4848-4848-4848-484848484848.json" <<'EOF'
+{"topic":"offline","version":1,"id":17,"guid":"48484848-4848-4848-4848-484848484848","compat":"BACKWARD","schema":"{\"type\":\"object\",\"properties\":{}}","references":null,"metadata":null,"ruleSet":null,"subject":"offline-value"}
+EOF
 cat >"$TMP/schema-cache/eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee.json" <<'EOF'
 {"topic":"offline","version":4,"id":12,"guid":"eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee","compat":"BACKWARD","schema":"{\"type\":\"object\"}","references":null,"metadata":null,"ruleSet":null,"subject":"offline-value"}
 EOF
@@ -459,8 +462,13 @@ echo "PASS read-csv-schema-change-json"
 run_case read-csv-check 1 empty "--format csv cannot be used with --check" read --format csv --check
 run_case read-csv-unknown-format 1 empty "unknown --format 'xml' (want json or csv)" read --format xml
 csv_record_no_properties='{"topic":"offline","value":"{}","headers":[{"key":"__value_schema_id","value":"\u0001\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011"}]}'
-run_read_input_case read-csv-no-properties 1 empty "needs a value schema with top-level properties" \
+csv_schema_properties_error="wing read: --format csv needs a value schema with top-level properties (subject offline-value)"
+run_read_input_case read-csv-no-properties 1 empty "$csv_schema_properties_error" \
     "$csv_record_no_properties" \
+    --workdir "$TMP/cache-work" --schema-dir "$TMP/schema-cache" read --format csv
+csv_record_empty_properties='{"topic":"offline","value":"{}","headers":[{"key":"__value_schema_id","value":"\u0001HHHHHHHHHHHHHHHH"}]}'
+run_read_input_case read-csv-empty-properties 1 empty "$csv_schema_properties_error" \
+    "$csv_record_empty_properties" \
     --workdir "$TMP/cache-work" --schema-dir "$TMP/schema-cache" read --format csv
 set +e
 printf '%s\n' "$csv_record_no_properties" |

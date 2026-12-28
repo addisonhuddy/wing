@@ -227,6 +227,8 @@ fn csvColumns(alloc: std.mem.Allocator, info: *SchemaInfo, global: cli.Global) !
     if (properties.value != .object)
         csvSchemaFatal(alloc, info.subject, global);
     const members = properties.value.object;
+    if (members.len == 0)
+        csvSchemaFatal(alloc, info.subject, global);
     const columns = try alloc.alloc([]const u8, members.len);
     for (members, 0..) |member, index| columns[index] = member.key;
     info.csv_columns = columns;
